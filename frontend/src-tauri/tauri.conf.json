@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LibreMP",
+  "productName": "USIS Projetor",
   "version": "0.1.0",
-  "identifier": "org.libremp.app",
+  "identifier": "br.ia.usis.projetor",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,13 +12,14 @@
   "app": {
     "windows": [
       {
-        "title": "LibreMP",
-        "width": 920,
-        "height": 760,
-        "resizable": false,
+        "title": "USIS Projetor",
+        "width": 520,
+        "height": 560,
+        "resizable": true,
+        "minWidth": 420,
+        "minHeight": 420,
         "fullscreen": false,
-        "center": true,
-        "maximizable": false
+        "center": true
       }
     ],
     "security": {

@@ -364,6 +364,7 @@ button, .lm-toolbar, .lm-group-head, .lm-switch, .lm-seg { -webkit-user-select: 
   cursor: pointer;
   transition: background-color 180ms ease;
 }
+.lm-switch:disabled { opacity: 0.45; cursor: default; }
 .lm-switch::after {
   content: "";
   position: absolute;

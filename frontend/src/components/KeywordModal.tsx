@@ -3,13 +3,12 @@ import { Modal } from './Modal';
 
 interface Props {
   isOpen: boolean;
-  projectorName: string;
   onClose: () => void;
   onSubmit: (keyword: string) => void;
 }
 
 // ask 4-digit projector keyword shown on projector screen
-export function KeywordModal({ isOpen, projectorName, onClose, onSubmit }: Props) {
+export function KeywordModal({ isOpen, onClose, onSubmit }: Props) {
   const [code, setCode] = useState('');
 
   useEffect(() => {
@@ -23,21 +22,21 @@ export function KeywordModal({ isOpen, projectorName, onClose, onSubmit }: Props
       isOpen={isOpen}
       onClose={onClose}
       onSubmit={() => ready && onSubmit(code)}
-      title="Enter Projector Keyword"
-      text={`${projectorName} shows a 4-digit keyword on its screen. Type it to connect.`}
+      title="Digitar código"
+      text="Digite o código de 4 números que aparece no projetor."
       footer={
         <>
           <button type="button" className="lm-btn" onClick={onClose}>
-            Cancel
+            Cancelar
           </button>
           <button type="submit" className="lm-btn primary" disabled={!ready}>
-            Connect
+            Conectar
           </button>
         </>
       }
     >
       <label className="lm-field">
-        <span className="lm-sr">Projector keyword</span>
+        <span className="lm-sr">Código do projetor</span>
         <span className="lm-input code">
           <input
             autoFocus

@@ -366,6 +366,8 @@ async fn start_cast(
     password: String,
     ip: Option<String>,
     keyword: Option<String>,
+    extend: bool,
+    full_hd: bool,
 ) -> Result<(), String> {
     // live cast = refuse; one still winding down = wait for it
     let old = lock(&state.cast).take();
@@ -386,6 +388,8 @@ async fn start_cast(
         keyword: keyword.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
         give_up_after: Some(3),
         full_frames_only: false,
+        extend,
+        full_hd,
     };
     let running = Arc::new(AtomicBool::new(true));
     let flag = running.clone();
@@ -443,22 +447,6 @@ async fn probe_projector(ip: String) -> Result<bool, String> {
     blocking(move || std::net::TcpStream::connect_timeout(&(ip, 3620).into(), Duration::from_millis(800)).is_ok()).await
 }
 
-// screen shorter than window (1366x768 laptops, vms): shrink window to fit, content scrolls
-fn fit_small_screen(app: &tauri::App) {
-    let Some(w) = app.get_webview_window("main") else { return };
-    let Ok(Some(m)) = w.current_monitor() else { return };
-    let screen = m.size().to_logical::<f64>(m.scale_factor());
-    // leave room for panels and docks
-    let h = (screen.height - 80.0).clamp(480.0, 760.0);
-    if h < 760.0 {
-        let size = tauri::LogicalSize::new(920.0_f64.min(screen.width), h);
-        let _ = w.set_min_size(Some(size));
-        let _ = w.set_max_size(Some(size));
-        let _ = w.set_size(size);
-        let _ = w.center();
-    }
-}
-
 // kill, logout or ctrl+c: quit the normal way, so exit handler says goodbye and projector does not freeze on last frame
 #[cfg(unix)]
 fn quit_on_signal(app: AppHandle) {
@@ -492,7 +480,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .setup(|app| {
-            fit_small_screen(app);
             #[cfg(unix)]
             quit_on_signal(app.handle().clone());
             Ok(())

@@ -2,7 +2,11 @@
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        let mut g = match libremp_core::capture::detect_grabber() {
+        let mut g = match if std::env::args().any(|a| a == "--extend") {
+            libremp_core::capture::extend_grabber()
+        } else {
+            libremp_core::capture::detect_grabber()
+        } {
             Ok(g) => g,
             Err(e) => {
                 eprintln!("{e}");

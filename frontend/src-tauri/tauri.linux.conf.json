@@ -2,18 +2,14 @@
   "app": {
     "windows": [
       {
-        "title": "LibreMP",
-        "width": 920,
-        "height": 760,
+        "title": "USIS Projetor",
+        "width": 520,
+        "height": 560,
         "resizable": true,
+        "minWidth": 420,
+        "minHeight": 420,
         "fullscreen": false,
-        "center": true,
-        "maximizable": false,
-        "decorations": false,
-        "minWidth": 920,
-        "maxWidth": 920,
-        "minHeight": 760,
-        "maxHeight": 760
+        "center": true
       }
     ]
   }

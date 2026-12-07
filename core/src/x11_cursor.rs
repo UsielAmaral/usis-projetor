@@ -28,7 +28,7 @@ impl CursorSource {
         }
         // screen sits in this box of the stream frame
         let (ox, oy, dw, dh) = crate::capture::fit_rect(sw, sh);
-        let fw = crate::STREAM_W as usize;
+        let fw = crate::stream_size().0 as usize;
         // Top-left of the cursor bitmap, in screen pixels.
         let left = c.x - c.xhot as i32;
         let top = c.y - c.yhot as i32;

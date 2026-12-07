@@ -345,6 +345,10 @@ pub fn auth_payload(
     p.extend_from_slice(
         &hex::decode("0101000000380f000000000000ffffff0000000000020f0b0004000320200001ff00ff00ff00000810000000010e0000").unwrap(),
     );
+    // client resolution, payload 24..28
+    let (w, h) = crate::stream_size();
+    p[44..46].copy_from_slice(&(w as u16).to_le_bytes());
+    p[46..48].copy_from_slice(&(h as u16).to_le_bytes());
     p.extend_from_slice(mac);
     let mut keyword_field = [0u8; 16];
     if let Some(k) = keyword {
@@ -658,12 +662,9 @@ fn log_caps(c: &ProjectorCaps) {
         c.two_way_keepalive(),
         c.display_keyword(),
     );
-    if c.frame.is_some_and(|f| f != (crate::STREAM_W as u16, crate::STREAM_H as u16)) {
-        eprintln!(
-            "[!]    Projector reports another frame size; LibreMP still sends {}x{}, the only size tested on hardware.",
-            crate::STREAM_W,
-            crate::STREAM_H
-        );
+    let (w, h) = crate::stream_size();
+    if c.frame.is_some_and(|f| f != (w as u16, h as u16)) {
+        eprintln!("[!]    Projector reports another frame size; sending {w}x{h}.");
     }
 }
 
@@ -694,6 +695,20 @@ const META_DISPLAY_CONFIG: [u8; 46] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
+// full hd: frame size, pc screen and picture box all 1920x1080 (be)
+fn meta_display_config() -> [u8; 46] {
+    let mut m = META_DISPLAY_CONFIG;
+    if crate::full_hd() {
+        let (w, h) = ((crate::FULL_HD.0 as u16).to_be_bytes(), (crate::FULL_HD.1 as u16).to_be_bytes());
+        for at in [4, 24, 32] {
+            m[at..at + 2].copy_from_slice(&w);
+            m[at + 2..at + 4].copy_from_slice(&h);
+        }
+        m[28..32].fill(0);
+    }
+    m
+}
+
 // one jpeg tile + place (16-byte descriptor on wire)
 pub struct VideoTile<'a> {
     pub jpeg: &'a [u8],
@@ -719,7 +734,7 @@ pub fn build_video_frame(my_ip: Ipv4Addr, tiles: &[VideoTile], with_meta: bool) 
         buf.extend_from_slice(&ip);
         buf.extend_from_slice(&0u32.to_le_bytes()); // msg_id
         buf.extend_from_slice(&(META_DISPLAY_CONFIG.len() as u32).to_le_bytes());
-        buf.extend_from_slice(&META_DISPLAY_CONFIG);
+        buf.extend_from_slice(&meta_display_config());
     }
 
     // payload: tile count + per tile 16-byte descriptor + jpeg

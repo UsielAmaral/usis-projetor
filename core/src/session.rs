@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::capture::{self, FrameGrabber};
 use crate::protocol::{self, VideoTile};
-use crate::{STREAM_H, STREAM_W};
+use crate::stream_size;
 
 const TARGET_FPS: u64 = 24;
 // silent audio slice cadence on aux channel, same as windows client
@@ -34,6 +34,10 @@ pub struct CastOptions {
     pub keyword: Option<String>,
     pub give_up_after: Option<u32>,
     pub full_frames_only: bool,
+    // cast a new virtual monitor instead of mirroring
+    pub extend: bool,
+    // experimental: send 1920x1080 instead of 1024x768
+    pub full_hd: bool,
 }
 
 // cast progress, told to ui
@@ -80,7 +84,8 @@ pub struct Rect {
 // pick screen grabber, then cast till stop flag drops
 pub fn run(opts: &CastOptions, running: &AtomicBool, on_event: &mut dyn FnMut(CastEvent)) -> Result<(), CastError> {
     on_event(CastEvent::Sharing);
-    let mut grabber = capture::detect_grabber().map_err(|message| CastError { kind: FailKind::Capture, message })?;
+    let grabber = if opts.extend { capture::extend_grabber() } else { capture::detect_grabber() };
+    let mut grabber = grabber.map_err(|message| CastError { kind: FailKind::Capture, message })?;
     run_with(opts, grabber.as_mut(), running, on_event)
 }
 
@@ -92,6 +97,7 @@ pub fn run_with(
     on_event: &mut dyn FnMut(CastEvent),
 ) -> Result<(), CastError> {
     let full_only = opts.full_frames_only || std::env::var_os("LIBREMP_FULL_FRAMES").is_some_and(|v| v == "1");
+    crate::set_full_hd(opts.full_hd);
     let mut failures = 0u32;
     while running.load(Ordering::Relaxed) {
         on_event(CastEvent::Connecting { attempt: failures + 1 });
@@ -177,7 +183,9 @@ fn encode_all(screen: &[u8], rects: &[Rect]) -> Vec<Vec<u8>> {
 fn stream(client: &mut protocol::EpsonClient, grabber: &mut dyn FrameGrabber, running: &AtomicBool, full_only: bool) -> String {
     let my_ip = client.my_ip;
     let tile = tile_limit(client.caps.max_tile);
-    let whole = split_tile(&Rect { x: 0, y: 0, w: STREAM_W as u16, h: STREAM_H as u16 }, tile);
+    let (sw, sh) = stream_size();
+    eprintln!("[*] Sending {sw}x{sh}");
+    let whole = split_tile(&Rect { x: 0, y: 0, w: sw as u16, h: sh as u16 }, tile);
     let frame_budget = Duration::from_micros(1_000_000 / TARGET_FPS);
     let mut last_audio = Instant::now();
     let mut last_heartbeat = Instant::now();
@@ -272,14 +280,15 @@ fn stream(client: &mut protocol::EpsonClient, grabber: &mut dyn FrameGrabber, ru
 
 // changed areas between two rgb frames, cut to tile size. empty = no change, none = send whole frame
 pub fn dirty_rects(prev: &[u8], cur: &[u8], tile: (u16, u16)) -> Option<Vec<Rect>> {
-    let (w, h) = (STREAM_W as usize, STREAM_H as usize);
+    let (w, h) = stream_size();
+    let (w, h) = (w as usize, h as usize);
     if prev.len() != cur.len() || cur.len() != w * h * 3 {
         return None;
     }
-    let (cols, rows) = (w / CELL, h / CELL);
+    let (cols, rows) = (w / CELL, h.div_ceil(CELL)); // 1080 is not a multiple: last row is short
     let row_bytes = CELL * 3;
     let changed = |r: usize, c: usize| {
-        (r * CELL..(r + 1) * CELL).any(|y| {
+        (r * CELL..((r + 1) * CELL).min(h)).any(|y| {
             let at = (y * w + c * CELL) * 3;
             prev[at..at + row_bytes] != cur[at..at + row_bytes]
         })
@@ -320,7 +329,7 @@ pub fn dirty_rects(prev: &[u8], cur: &[u8], tile: (u16, u16)) -> Option<Vec<Rect
 
     let px = |v: usize| (v * CELL) as u16;
     let mut rects: Vec<Rect> =
-        done.iter().map(|&(c0, c1, r0, r1)| Rect { x: px(c0), y: px(r0), w: px(c1 - c0), h: px(r1 - r0) }).collect();
+        done.iter().map(|&(c0, c1, r0, r1)| Rect { x: px(c0), y: px(r0), w: px(c1 - c0), h: (r1 * CELL).min(h) as u16 - px(r0) }).collect();
     if rects.len() > NOISE_RECTS {
         return None;
     }
@@ -376,6 +385,7 @@ fn split_tile(r: &Rect, (max_w, max_h): (u16, u16)) -> Vec<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{STREAM_H, STREAM_W};
 
     fn blank() -> Vec<u8> {
         vec![0u8; (STREAM_W * STREAM_H * 3) as usize]

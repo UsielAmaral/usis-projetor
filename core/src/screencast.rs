@@ -10,6 +10,7 @@ use pipewire::{
     main_loop::MainLoopRc,
     properties,
     spa::{
+        buffer::ChunkFlags,
         param::{
             format::{FormatProperties, MediaSubtype, MediaType},
             format_utils,
@@ -48,6 +49,12 @@ impl From<String> for PortalError {
         PortalError::Unavailable(e)
     }
 }
+
+// portal source types
+const SOURCE_MONITOR: u32 = 1;
+const SOURCE_VIRTUAL: u32 = 4;
+// virtual monitor size: 16:9 fills the visible part of the stream frame (see capture::fit_rect)
+const VIRTUAL_SIZE: Rectangle = Rectangle { width: 1920, height: 1080 };
 
 // one frame, packed rgba
 pub struct PortalFrame {
@@ -100,7 +107,8 @@ impl Drop for PortalStream {
 
 impl PortalStream {
     // ask desktop to share screen, start frames. blocks on dialog
-    pub fn start() -> Result<Self, PortalError> {
+    // extend = ask for a new virtual monitor instead of sharing an existing one
+    pub fn start(extend: bool) -> Result<Self, PortalError> {
         let conn = Connection::session().map_err(|e| format!("no session D-Bus: {e}"))?;
         let proxy = Proxy::new(
             &conn,
@@ -110,14 +118,20 @@ impl PortalStream {
         )
         .map_err(|e| format!("no ScreenCast portal: {e}"))?;
 
+        let source = if extend { SOURCE_VIRTUAL } else { SOURCE_MONITOR };
+        let available: u32 = proxy.get_property("AvailableSourceTypes").unwrap_or(SOURCE_MONITOR);
+        if extend && available & SOURCE_VIRTUAL == 0 {
+            return Err(PortalError::Unavailable("this desktop cannot create a virtual monitor".into()));
+        }
+
         eprintln!("[*] Waiting for you to allow screen sharing...");
         let session = create_session(&conn, &proxy).map_err(classify)?;
-        let token = load_restore_token();
-        select_sources(&conn, &proxy, &session, token.as_deref()).map_err(classify)?;
+        let token = load_restore_token(extend);
+        select_sources(&conn, &proxy, &session, source, token.as_deref()).map_err(classify)?;
         let response = start_session(&conn, &proxy, &session).map_err(classify)?;
 
         if let Some(t) = &response.restore_token {
-            save_restore_token(t);
+            save_restore_token(extend, t);
         }
         let node_id = response
             .streams
@@ -128,7 +142,7 @@ impl PortalStream {
         let fd = open_pipewire_remote(&proxy, &session)?;
 
         let latest = Arc::new(Mutex::new(None));
-        let quit = spawn_pipewire(fd, node_id, latest.clone())?;
+        let quit = spawn_pipewire(fd, node_id, extend, latest.clone())?;
         Ok(PortalStream { latest, quit, _conn: conn })
     }
 
@@ -216,6 +230,7 @@ fn select_sources(
     conn: &Connection,
     proxy: &Proxy<'_>,
     session: &OwnedObjectPath,
+    source: u32,
     restore_token: Option<&str>,
 ) -> Result<(), String> {
     let handle = token("req");
@@ -226,7 +241,7 @@ fn select_sources(
 
     let mut options = HashMap::new();
     options.insert("handle_token", Value::from(&handle));
-    options.insert("types", Value::from(1_u32)); // monitors
+    options.insert("types", Value::from(source));
     options.insert("multiple", Value::from(false));
     // 2 = EMBEDDED: draw the mouse pointer into the frames. only ask if desktop has it: portal rejects
     // unknown modes, and old portals have no cursor modes at all
@@ -282,19 +297,19 @@ fn open_pipewire_remote(
 }
 
 // where 'share again' token lives
-fn restore_token_path() -> Option<std::path::PathBuf> {
-    Some(crate::config::config_path()?.with_file_name("screencast_token"))
+fn restore_token_path(extend: bool) -> Option<std::path::PathBuf> {
+    Some(crate::config::config_path()?.with_file_name(if extend { "screencast_token_extend" } else { "screencast_token" }))
 }
 
-fn load_restore_token() -> Option<String> {
-    let t = std::fs::read_to_string(restore_token_path()?).ok()?;
+fn load_restore_token(extend: bool) -> Option<String> {
+    let t = std::fs::read_to_string(restore_token_path(extend)?).ok()?;
     let t = t.trim().to_string();
     (!t.is_empty()).then_some(t)
 }
 
 // token lets a program skip the share prompt, so user-only file
-fn save_restore_token(token: &str) {
-    if let Some(p) = restore_token_path() {
+fn save_restore_token(extend: bool, token: &str) {
+    if let Some(p) = restore_token_path(extend) {
         if let Err(e) = crate::config::write_private(&p, token.as_bytes()) {
             eprintln!("[*] Could not save the screen-share choice: {e}");
         }
@@ -307,6 +322,7 @@ fn save_restore_token(token: &str) {
 fn spawn_pipewire(
     fd: std::os::fd::OwnedFd,
     node_id: u32,
+    extend: bool,
     latest: Arc<Mutex<Option<PortalFrame>>>,
 ) -> Result<pipewire::channel::Sender<()>, String> {
     let (quit_tx, quit_rx) = pipewire::channel::channel::<()>();
@@ -360,6 +376,11 @@ fn spawn_pipewire(
                     let Some(mut buffer) = stream.dequeue_buffer() else { return };
                     let datas = buffer.datas_mut();
                     let Some(data) = datas.first_mut() else { return };
+                    // gnome also sends buffers with no picture (pointer only); showing them flashes black
+                    let chunk = data.chunk();
+                    if chunk.size() == 0 || chunk.flags().contains(ChunkFlags::CORRUPTED) {
+                        return;
+                    }
                     let stride = data.chunk().stride().max(0) as usize;
                     let size = info.size();
                     let Some(bytes) = data.data() else { return };
@@ -380,7 +401,7 @@ fn spawn_pipewire(
             }
         };
 
-        let values = match PodSerializer::serialize(Cursor::new(Vec::new()), &pod::Value::Object(format_pod())) {
+        let values = match PodSerializer::serialize(Cursor::new(Vec::new()), &pod::Value::Object(format_pod(extend))) {
             Ok(v) => v.0.into_inner(),
             Err(e) => {
                 let _ = ready_tx.send(Err(format!("pipewire format: {e}")));
@@ -417,8 +438,14 @@ fn spawn_pipewire(
     Ok(quit_tx)
 }
 
-// formats we accept; compositor picks
-fn format_pod() -> pod::Object {
+// formats we accept; compositor picks. a virtual monitor takes its size from us, so then size is fixed
+fn format_pod(extend: bool) -> pod::Object {
+    let (min, max) = if extend {
+        (VIRTUAL_SIZE, VIRTUAL_SIZE)
+    } else {
+        (Rectangle { width: 1, height: 1 }, Rectangle { width: 8192, height: 8192 })
+    };
+    let preferred = if extend { VIRTUAL_SIZE } else { Rectangle { width: 1920, height: 1080 } };
     pod::object!(
         SpaTypes::ObjectParamFormat,
         ParamType::EnumFormat,
@@ -441,9 +468,9 @@ fn format_pod() -> pod::Object {
             Choice,
             Range,
             Rectangle,
-            Rectangle { width: 1920, height: 1080 },
-            Rectangle { width: 1, height: 1 },
-            Rectangle { width: 8192, height: 8192 }
+            preferred,
+            min,
+            max
         ),
         pod::property!(
             FormatProperties::VideoFramerate,
