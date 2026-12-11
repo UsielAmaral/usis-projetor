@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::capture::{self, FrameGrabber};
 use crate::protocol::{self, VideoTile};
-use crate::stream_size;
+use crate::{STREAM_H, STREAM_W};
 
 const TARGET_FPS: u64 = 24;
 // silent audio slice cadence on aux channel, same as windows client
@@ -36,8 +36,6 @@ pub struct CastOptions {
     pub full_frames_only: bool,
     // cast a new virtual monitor instead of mirroring
     pub extend: bool,
-    // experimental: send 1920x1080 instead of 1024x768
-    pub full_hd: bool,
 }
 
 // cast progress, told to ui
@@ -97,7 +95,6 @@ pub fn run_with(
     on_event: &mut dyn FnMut(CastEvent),
 ) -> Result<(), CastError> {
     let full_only = opts.full_frames_only || std::env::var_os("LIBREMP_FULL_FRAMES").is_some_and(|v| v == "1");
-    crate::set_full_hd(opts.full_hd);
     let mut failures = 0u32;
     while running.load(Ordering::Relaxed) {
         on_event(CastEvent::Connecting { attempt: failures + 1 });
@@ -183,7 +180,7 @@ fn encode_all(screen: &[u8], rects: &[Rect]) -> Vec<Vec<u8>> {
 fn stream(client: &mut protocol::EpsonClient, grabber: &mut dyn FrameGrabber, running: &AtomicBool, full_only: bool) -> String {
     let my_ip = client.my_ip;
     let tile = tile_limit(client.caps.max_tile);
-    let (sw, sh) = stream_size();
+    let (sw, sh) = (STREAM_W, STREAM_H);
     eprintln!("[*] Sending {sw}x{sh}");
     let whole = split_tile(&Rect { x: 0, y: 0, w: sw as u16, h: sh as u16 }, tile);
     let frame_budget = Duration::from_micros(1_000_000 / TARGET_FPS);
@@ -280,12 +277,11 @@ fn stream(client: &mut protocol::EpsonClient, grabber: &mut dyn FrameGrabber, ru
 
 // changed areas between two rgb frames, cut to tile size. empty = no change, none = send whole frame
 pub fn dirty_rects(prev: &[u8], cur: &[u8], tile: (u16, u16)) -> Option<Vec<Rect>> {
-    let (w, h) = stream_size();
-    let (w, h) = (w as usize, h as usize);
+    let (w, h) = (STREAM_W as usize, STREAM_H as usize);
     if prev.len() != cur.len() || cur.len() != w * h * 3 {
         return None;
     }
-    let (cols, rows) = (w / CELL, h.div_ceil(CELL)); // 1080 is not a multiple: last row is short
+    let (cols, rows) = (w / CELL, h.div_ceil(CELL));
     let row_bytes = CELL * 3;
     let changed = |r: usize, c: usize| {
         (r * CELL..((r + 1) * CELL).min(h)).any(|y| {

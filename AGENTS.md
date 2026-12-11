@@ -104,14 +104,13 @@ Não há `gnome-screenshot` nem WebDriver no PC. A tela foi testada por acessibi
 - Base LibreMP, em vez de começar do zero: o protocolo já estava decifrado.
 - Miracast/GNOME Network Displays e emulador Android: descartados pelo usuário.
 - Tela mínima, sempre em segundo monitor. Wi-Fi direto, QR e ajustes saíram da tela, mas os comandos seguem em `lib.rs`.
-- Nome **USIS Projetor**, identificador `br.ia.usis.projetor`. Binário (`libremp-app`), pasta `~/.config/libremp`, ícone e `scripts/install-linux.sh` ainda têm o nome antigo.
+- Nome **USIS Projetor**, identificador `br.ia.usis.projetor`. Binário (`libremp-app`), pasta `~/.config/libremp` e as mensagens de `scripts/install-linux.sh` ainda têm o nome antigo. O ícone é próprio: edite `icons/icon.svg` e gere o resto com `npx tauri icon`.
 
 ## Armadilhas
 
 - **Quadros pretos piscando:** o GNOME manda buffers sem imagem. Já são ignorados em `screencast.rs`; não remova.
 - **Sessão Wayland "ok" sem imagem:** use o fd de `OpenPipeWireRemote` e mantenha a conexão zbus viva.
-- **Resolução de envio:** o monitor virtual é sempre 1920x1080 (exigência do usuário: nunca menos). O quadro enviado é 1024x768 por padrão, único tamanho já visto funcionar em projetor real (outro modelo; nele, 1280x800 deu tela vazia). O botão "Full HD (experimental)" (`--full-hd` na linha de comando) envia 1920x1080 e **nunca rodou em projetor real**. O log mostra `Sending LxA` e o que o projetor diz aceitar: `Capabilities: frame`.
-- **Full HD no código:** `set_full_hd`/`stream_size` em `core/src/lib.rs` (chave global), login em `auth_payload`, `meta_display_config` e `fit_rect`. Teste: `core/tests/full_hd.rs`, separado por causa da chave global. Contexto: `docs/IPROJECTION_RE.md`, seção 3.
+- **Resolução de envio:** o monitor virtual é sempre 1920x1080 (exigência do usuário: nunca menos). O quadro enviado é sempre 1024x768, confirmado no Epson X39 da igreja (em outro modelo, 1280x800 deu tela vazia). A opção Full HD foi removida a pedido do usuário. O log mostra `Sending LxA` e o que o projetor diz aceitar: `Capabilities: frame`.
 - **`VISIBLE` e `PIXEL_ASPECT`** foram medidos em outro projetor. Imagem cortada, com borda ou esticada: comece por eles. Há teste que confere `fit_rect`.
 - **Pedido de permissão aberto:** o Ctrl+C da linha de comando não funciona, e cancelar na janela só termina depois da resposta.
 - **Ordem dos monitores:** ao conectar, o GNOME pode inverter os monitores físicos. Sem solução.
@@ -122,11 +121,11 @@ Não há `gnome-screenshot` nem WebDriver no PC. A tela foi testada por acessibi
 | Item | Situação |
 |---|---|
 | Projetor simulado, Ubuntu 26.04, GNOME 50 | Funciona |
-| Full HD experimental, com projetor simulado | Funciona |
-| Projetor Epson real | **Não testado** |
-| Zorin OS 18 | **Não testado** |
+| Projetor Epson X39 real, Zorin OS 18.1 (antes da remoção do Full HD) | Funciona |
+| Após remover o Full HD, Zorin OS 18.1: `cargo test`, `.deb` gerado, app abre | Funciona |
+| Versão sem Full HD transmitindo (simulado ou real) | **Não testado** |
 | Código de 4 números | **Não testado** |
-| Pacote `.deb` e `scripts/install-linux.sh` após as mudanças | **Não testado** |
+| Instalação do pacote `.deb` e `scripts/install-linux.sh` após as mudanças | **Não testado** |
 
 Teste em campo: `docs/TESTE-IGREJA.md`. Se houver resultados preenchidos lá, parta deles.
 

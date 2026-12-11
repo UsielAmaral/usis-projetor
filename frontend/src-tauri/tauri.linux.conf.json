@@ -12,5 +12,20 @@
         "center": true
       }
     ]
+  },
+  "bundle": {
+    "linux": {
+      "deb": {
+        "depends": [
+          "libpipewire-0.3-0",
+          "libxcb-shm0",
+          "libxcb-randr0",
+          "libegl1",
+          "libgbm1",
+          "pipewire",
+          "xdg-desktop-portal"
+        ]
+      }
+    }
   }
 }

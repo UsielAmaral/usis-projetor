@@ -37,11 +37,11 @@ Ele não é uma cópia do iProjection nem usa código da Epson. Recursos como co
 
 ## Situação atual
 
-Versão em desenvolvimento. Testada no Ubuntu 26.04 (GNOME 50) com um **projetor simulado**; falta testar em um projetor real e no Zorin OS 18.
+Testado em um **projetor Epson X39 real** com o Zorin OS 18.1, e no Ubuntu 26.04 (GNOME 50) com um projetor simulado.
 
 Limitações conhecidas:
 
-- O segundo monitor tem 1920x1080, mas por padrão a imagem chega ao projetor em 1024x768. A opção **Full HD (experimental)** envia 1920x1080; ainda não foi testada em um projetor real.
+- O segundo monitor tem 1920x1080, mas a imagem chega ao projetor em 1024x768.
 - Não transmite som.
 - As margens e a proporção da imagem podem precisar de ajuste conforme o modelo.
 - Ao conectar, o GNOME pode trocar a ordem dos monitores físicos. Volta ao normal ao desconectar.

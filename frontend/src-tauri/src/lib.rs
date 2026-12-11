@@ -367,7 +367,6 @@ async fn start_cast(
     ip: Option<String>,
     keyword: Option<String>,
     extend: bool,
-    full_hd: bool,
 ) -> Result<(), String> {
     // live cast = refuse; one still winding down = wait for it
     let old = lock(&state.cast).take();
@@ -389,7 +388,6 @@ async fn start_cast(
         give_up_after: Some(3),
         full_frames_only: false,
         extend,
-        full_hd,
     };
     let running = Arc::new(AtomicBool::new(true));
     let flag = running.clone();

@@ -238,9 +238,8 @@ install_files() {
 [Desktop Entry]
 Type=Application
 Version=1.5
-Name=LibreMP
-GenericName=Projector Casting
-Comment=Cast your screen to Epson projectors
+Name=USIS Projetor
+Comment=Use um projetor em rede como segundo monitor
 Exec=$(exec_quote "$BIN")
 Icon=$APP_ID
 Terminal=false
@@ -268,12 +267,12 @@ case "${1:-}" in
         ;;
     --no-build)
         install_files
-        say "Installed. Search for LibreMP in your app launcher."
+        say "Installed. Search for USIS Projetor in your app launcher."
         ;;
     --no-deps)
         build
         install_files
-        say "Installed. Search for LibreMP in your app launcher."
+        say "Installed. Search for USIS Projetor in your app launcher."
         ;;
     --deps-only)
         install_deps
@@ -282,7 +281,7 @@ case "${1:-}" in
         install_deps
         build
         install_files
-        say "Installed. Search for LibreMP in your app launcher."
+        say "Installed. Search for USIS Projetor in your app launcher."
         ;;
     -h | --help)
         echo "Usage: scripts/install-linux.sh [--no-deps | --deps-only | --no-build | --uninstall]"

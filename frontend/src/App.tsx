@@ -40,7 +40,6 @@ type Status =
   | { kind: 'stopping' }
   | { kind: 'error'; message: string; target: Target; rejected?: boolean };
 
-const FULL_HD_KEY = 'usis-projetor-full-hd';
 const SCAN_EVERY_MS = 12000;
 
 // core speaks english; say it in portuguese by kind
@@ -67,7 +66,6 @@ function App() {
   const [found, setFound] = useState<Target[]>([]);
   const [saved, setSaved] = useState<SavedProjector[]>([]);
   const [scanning, setScanning] = useState(false);
-  const [fullHd, setFullHd] = useState(() => localStorage.getItem(FULL_HD_KEY) === '1');
   const [sheet, setSheet] = useState<null | 'manual' | 'keyword'>(null);
 
   const scanningRef = useRef(false);
@@ -161,7 +159,7 @@ function App() {
       const id = (Date.now() % 1e9) + run;
       castIdRef.current = id;
       castTargetRef.current = t;
-      await invoke('start_cast', { castId: id, ssid: '', password: '', ip: t.ip, keyword: t.keyword ?? null, extend: true, fullHd });
+      await invoke('start_cast', { castId: id, ssid: '', password: '', ip: t.ip, keyword: t.keyword ?? null, extend: true });
       // cancelled while starting: that stop had nothing to stop yet
       if (stale() && castIdRef.current === null) await invoke('stop_cast');
     } catch (e) {
@@ -171,7 +169,7 @@ function App() {
       castTargetRef.current = null;
       setStatus({ kind: 'error', message: 'Não foi possível conectar. Tente de novo.', target: t });
     }
-  }, [fullHd]);
+  }, []);
 
   // user stop or cancel: forget cast id first so its end event is ignored
   const stop = async () => {
@@ -181,11 +179,6 @@ function App() {
     setStatus({ kind: 'stopping' });
     await invoke('stop_cast').catch(() => {});
     setStatus({ kind: 'idle' });
-  };
-
-  const toggleFullHd = () => {
-    localStorage.setItem(FULL_HD_KEY, fullHd ? '0' : '1');
-    setFullHd(!fullHd);
   };
 
   const forget = async (name: string) => {
@@ -295,22 +288,6 @@ function App() {
               </button>
             </div>
           </section>
-
-          <div className="lm-setting">
-            <div>
-              <strong>Full HD (experimental)</strong>
-              <span>Imagem mais nítida. Se o telão ficar vazio, desconecte e desligue.</span>
-            </div>
-            <button
-              type="button"
-              className="lm-switch"
-              role="switch"
-              aria-checked={fullHd}
-              aria-label="Full HD (experimental)"
-              disabled={busy}
-              onClick={toggleFullHd}
-            />
-          </div>
         </div>
       </main>
 

@@ -1,8 +1,6 @@
 use turbojpeg::{Compressor, Image, PixelFormat, Subsamp};
 
-use crate::{stream_size, JPEG_QUALITY};
-#[cfg(test)]
-use crate::STREAM_W;
+use crate::{JPEG_QUALITY, STREAM_H, STREAM_W};
 
 // ─── backend pick ───────────────────────────────────────────────────────────
 
@@ -358,9 +356,7 @@ const PIXEL_ASPECT: (u64, u64) = (4, 3);
 // where sw x sh screen sits in stream frame so it looks right on the wall: inside visible part, centered, even edges.
 // 16:9 screen fills all of it (stretched in frame, undone by projector)
 pub fn fit_rect(sw: u32, sh: u32) -> (u32, u32, u32, u32) {
-    // full hd: 16:9 frame on a 16:9 projector, so no stretch; overscan unknown, use it all
-    let ((vx, vy, vw, vh), (pn, pd)) =
-        if crate::full_hd() { ((0, 0, crate::FULL_HD.0, crate::FULL_HD.1), (1, 1)) } else { (VISIBLE, PIXEL_ASPECT) };
+    let ((vx, vy, vw, vh), (pn, pd)) = (VISIBLE, PIXEL_ASPECT);
     let (sw, sh, fw, fh) = (sw.max(1) as u64, sh.max(1) as u64, vw as u64, vh as u64);
     // screen wider than visible part looks on wall: fill width, else fill height
     let (w, h) = if sw * fh * pd >= sh * fw * pn { (fw, sh * fw * pn / (sw * pd)) } else { (sw * fh * pd / (sh * pn), fh) };
@@ -375,9 +371,8 @@ pub fn fit_bgra_to_rgb(src: &[u8], sw: u32, sh: u32) -> Vec<u8> {
 
 // 4-channel screen into black stream frame at fit_rect. area average, so thin text survives shrink; `rgb` = r, g, b byte offsets
 fn fit_4ch_to_rgb(src: &[u8], sw: u32, sh: u32, rgb: [usize; 3]) -> Vec<u8> {
-    let (fw, fh) = stream_size();
-    let fw = fw as usize;
-    let mut dst = vec![0u8; fw * fh as usize * 3];
+    let fw = STREAM_W as usize;
+    let mut dst = vec![0u8; fw * STREAM_H as usize * 3];
     let (ox, oy, w, h) = fit_rect(sw, sh);
     let (sw, sh, ox, oy, w, h) = (sw as usize, sh as usize, ox as usize, oy as usize, w as usize, h as usize);
     if sw == 0 || sh == 0 || src.len() < sw * sh * 4 {
@@ -409,7 +404,7 @@ fn fit_4ch_to_rgb(src: &[u8], sw: u32, sh: u32, rgb: [usize; 3]) -> Vec<u8> {
 
 // copy one tile out of screen rgb
 fn extract_tile(screen: &[u8], x: u16, y: u16, w: u16, h: u16) -> Vec<u8> {
-    let (sw, sh) = stream_size();
+    let (sw, sh) = (STREAM_W, STREAM_H);
     let cx = (x as u32).min(sw.saturating_sub(1));
     let cy = (y as u32).min(sh.saturating_sub(1));
     let cw = (w as u32).min(sw - cx);
@@ -427,7 +422,7 @@ fn extract_tile(screen: &[u8], x: u16, y: u16, w: u16, h: u16) -> Vec<u8> {
 
 // one tile to jpeg at fixed quality (4:2:0, projector wants it). big frame just sends slower, tcp paces it
 pub fn encode_tile(screen: &[u8], x: u16, y: u16, w: u16, h: u16) -> Vec<u8> {
-    let (sw, sh) = stream_size();
+    let (sw, sh) = (STREAM_W, STREAM_H);
     let cw = (w as u32).min(sw - (x as u32).min(sw - 1));
     let ch = (h as u32).min(sh - (y as u32).min(sh - 1));
     let rgb_buf = extract_tile(screen, x, y, w, h);

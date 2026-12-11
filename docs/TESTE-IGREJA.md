@@ -27,7 +27,6 @@ echo $XDG_SESSION_TYPE
 5. Arraste uma janela para o segundo monitor.
 6. Teste nesta ordem: texto, foto, vídeo e 10 minutos parado.
 7. Clique em **Desconectar**, espere e conecte de novo.
-8. Só depois, teste o Full HD: desconecte, ligue **Full HD (experimental)**, conecte e repita texto, foto e vídeo. Se o telão ficar vazio ou a conexão cair, desconecte, desligue a opção e siga no modo normal.
 
 ## Resultados
 
@@ -52,9 +51,6 @@ echo $XDG_SESSION_TYPE
 | Aguentou 10 minutos? | | |
 | Desconectou sem congelar a imagem? | | |
 | Conectou pela segunda vez? | | |
-| Full HD: a imagem apareceu? | | |
-| Full HD: ficou mais nítida? | | |
-| Full HD: o vídeo ficou fluido? | | |
 
 Mensagem de erro, se houve:
 
