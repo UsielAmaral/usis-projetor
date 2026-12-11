@@ -1,7 +1,7 @@
 # USIS Projetor: guia para agentes de IA
 
 Leia este arquivo antes de mexer no projeto. Vale para qualquer agente (Claude, Codex, Gemini, Cursor…).
-Caminhos relativos a `/home/usiel/Devs/epson_iprojection/libre-mp`, a raiz do repositório git.
+Caminhos relativos à raiz do repositório git (pasta `libre-mp`).
 Estado do momento e próximos passos: `../HANDOFF.md`.
 
 ## O que é
@@ -12,7 +12,7 @@ App Linux que faz um projetor Epson em rede virar **segundo monitor**, como por 
 
 - Converse em português do Brasil, com respostas curtas. Código e comentários seguem o estilo existente (inglês).
 - Mudança mínima: só o pedido.
-- **Pergunte antes de commit, push, PR ou publicação.** O `origin` é o repositório de outra pessoa (LibreMP), e todo push dispara GitHub Actions, que pode ser cobrado.
+- **Pergunte antes de commit, push, PR ou publicação.** O `origin` é o repositório público do usuário (`UsielAmaral/usis-projetor`). **Todo push na `main` que mexa em algo além de `.md` e `docs/` publica uma versão nova para todos.**
 - **Nunca caia para espelhamento** se o segundo monitor falhar: isso exporia a tela particular no telão. Mostre erro.
 - Não use as marcas Epson ou iProjection no nome do app. Mantenha o aviso de não afiliação e o crédito ao LibreMP (MIT).
 - Avise o usuário antes de testar: o teste cria um monitor na tela dele.
@@ -99,6 +99,14 @@ Pela linha de comando: `../ferramentas/teste.sh` (exige `cargo build --release` 
 
 Não há `gnome-screenshot` nem WebDriver no PC. A tela foi testada por acessibilidade: `gi.repository.Atspi` lista e aciona os botões. Os avisos `impl_GetText` que surgem no log vêm desse teste e podem ser ignorados.
 
+## Publicar versões
+
+`.github/workflows/release.yml`: push na `main` testa, gera `.deb` e AppImage e publica a versão mais recente. O número é o `major.minor` de `tauri.conf.json` mais o número da execução. Não mude os nomes dos arquivos publicados: o README aponta para eles.
+
+`scripts/finish-appimage.sh` tira do AppImage a libpipewire e a libwayland, que precisam vir do sistema; sem isso, não transmite fora do Debian/Ubuntu. O README só traz instalação por interface gráfica, sem terminal (exigência do usuário).
+
+`ci.yml` (testes em várias distros, Windows e Mac, herdado do LibreMP) só roda à mão.
+
 ## Decisões já tomadas
 
 - Base LibreMP, em vez de começar do zero: o protocolo já estava decifrado.
@@ -124,6 +132,8 @@ Não há `gnome-screenshot` nem WebDriver no PC. A tela foi testada por acessibi
 | Projetor Epson X39 real, Zorin OS 18.1 (antes da remoção do Full HD) | Funciona |
 | Após remover o Full HD, Zorin OS 18.1: `cargo test`, `.deb` gerado, app abre | Funciona |
 | Versão sem Full HD transmitindo (simulado ou real) | **Não testado** |
+| AppImage: abre no Zorin OS 18.1 | Funciona |
+| AppImage transmitindo, e em outras distros | **Não testado** |
 | Código de 4 números | **Não testado** |
 | Instalação do pacote `.deb` e `scripts/install-linux.sh` após as mudanças | **Não testado** |
 

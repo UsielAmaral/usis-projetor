@@ -23,15 +23,36 @@ Ele não é uma cópia do iProjection nem usa código da Epson. Recursos como co
 
 ## Instalar
 
-**[Baixar o instalador (.deb)](https://github.com/UsielAmaral/usis-projetor/releases/latest/download/usis-projetor_amd64.deb)** para Ubuntu 24.04 ou Zorin OS 18, 64 bits. Há também as [outras versões](https://github.com/UsielAmaral/usis-projetor/releases).
+| Seu sistema | Baixe |
+|---|---|
+| Ubuntu 24.04 e Zorin OS 18, ou mais novos | **[Instalador .deb](https://github.com/UsielAmaral/usis-projetor/releases/latest/download/usis-projetor_amd64.deb)** |
+| Outras distribuições (Fedora, Debian 13, Arch, openSUSE…) | **[AppImage](https://github.com/UsielAmaral/usis-projetor/releases/latest/download/usis-projetor_x86_64.AppImage)** |
 
-Na pasta onde o arquivo foi salvo, rode:
+Os links baixam sempre a versão mais recente, para computadores de 64 bits (Intel ou AMD).
 
-```bash
-sudo apt install ./usis-projetor_amd64.deb
-```
+### Ubuntu e Zorin OS (.deb)
 
-Depois, abra **USIS Projetor** no menu de aplicativos.
+1. Baixe o **Instalador .deb**.
+2. Abra a pasta **Downloads** e dê dois cliques no arquivo.
+3. Clique em **Instalar** e digite sua senha.
+4. Abra **USIS Projetor** no menu de aplicativos.
+
+Se o arquivo abrir em outro programa, clique nele com o botão direito, escolha **Abrir com** e selecione a loja de programas.
+
+### Outras distribuições (AppImage)
+
+Sugerimos o **Gear Lever**, um programa gratuito que instala AppImages e os coloca no menu.
+
+1. Abra a loja de programas do seu sistema, procure por **Gear Lever** e instale. Se não encontrar, use a [página dele no Flathub](https://flathub.org/apps/it.mijorus.gearlever).
+2. Baixe o **AppImage** do USIS Projetor.
+3. Na pasta **Downloads**, clique no arquivo com o botão direito, escolha **Abrir com** e depois **Gear Lever**.
+4. Clique em **Desbloquear** e depois em **Mover para o menu das aplicações**.
+5. Abra **USIS Projetor** no menu de aplicativos.
+
+### Desinstalar
+
+- **.deb:** abra a loja de programas, procure **USIS Projetor** entre os instalados e clique em remover.
+- **AppImage:** abra o Gear Lever, escolha **USIS Projetor** e clique em remover.
 
 ## Como usar
 
@@ -43,7 +64,7 @@ Depois, abra **USIS Projetor** no menu de aplicativos.
 
 ## Requisitos
 
-- Linux com GNOME em Wayland (o alvo é Ubuntu e Zorin OS 18).
+- Linux com GNOME em Wayland (testado no Ubuntu e no Zorin OS 18).
 - PipeWire e xdg-desktop-portal, que já vêm nesses sistemas.
 - Projetor Epson com projeção pela rede (EasyMP/iProjection).
 
@@ -58,29 +79,7 @@ Limitações conhecidas:
 - As margens e a proporção da imagem podem precisar de ajuste conforme o modelo.
 - Ao conectar, o GNOME pode trocar a ordem dos monitores físicos. Volta ao normal ao desconectar.
 
-## Compilar
-
-No Ubuntu, instale as dependências:
-
-```bash
-sudo apt install build-essential cmake nasm pkg-config libclang-dev nodejs npm rustc cargo \
-  libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev libpipewire-0.3-dev \
-  libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xfixes0-dev libegl-dev libgbm-dev libwayland-dev
-```
-
-Em sistemas baseados no Ubuntu 24.04, como o Zorin OS 18, o Rust e o Node.js do apt são antigos: use o [rustup](https://rustup.rs) e o Node.js 22.
-
-Na pasta `frontend`, instale os pacotes e compile:
-
-```bash
-npm ci
-```
-
-```bash
-npm run tauri build -- --no-bundle
-```
-
-O programa fica em `frontend/src-tauri/target/release/libremp-app`.
+Para compilar o programa, veja [docs/COMPILAR.md](docs/COMPILAR.md).
 
 ## Créditos e licença
 

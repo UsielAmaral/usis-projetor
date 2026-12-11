@@ -1,9 +1,9 @@
 # build + test core, cli and desktop app on linux, windows, macos
 name: CI
 
+# by hand only: long, and release.yml already tests what we ship
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:

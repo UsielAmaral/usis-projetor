@@ -1,0 +1,74 @@
+# every push to main: test, build .deb + AppImage, publish as latest release.
+# version = major.minor from tauri.conf.json + run number. file names stay fixed: README links to them
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# one at a time, so "latest" never goes back
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Cache Rust
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            frontend/src-tauri/target/release/.fingerprint
+            frontend/src-tauri/target/release/build
+            frontend/src-tauri/target/release/deps
+          key: rust-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: System packages
+        run: |
+          scripts/install-linux.sh --deps-only
+          sudo apt-get install -y --no-install-recommends xdg-utils
+
+      - name: Engine tests
+        run: cargo test --workspace --locked
+
+      - name: Build
+        working-directory: frontend
+        run: |
+          base="$(node -p "require('./src-tauri/tauri.conf.json').version.split('.').slice(0, 2).join('.')")"
+          version="$base.$GITHUB_RUN_NUMBER"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "{\"version\":\"$version\"}" > "$RUNNER_TEMP/version.json"
+          npm ci --no-audit --no-fund
+          npm run tauri build -- --bundles deb,appimage --config "$RUNNER_TEMP/version.json"
+
+      - name: Collect installers
+        run: |
+          mkdir -p dist-release
+          cp "frontend/src-tauri/target/release/bundle/deb/USIS Projetor_${VERSION}_amd64.deb" dist-release/usis-projetor_amd64.deb
+          scripts/finish-appimage.sh dist-release/usis-projetor_x86_64.AppImage
+          ls -l dist-release
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" \
+            dist-release/usis-projetor_amd64.deb dist-release/usis-projetor_x86_64.AppImage LICENSE \
+            --target "$GITHUB_SHA" --title "USIS Projetor $VERSION" --notes-file .github/release-notes.md --latest
