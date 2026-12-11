@@ -19,3 +19,6 @@ projectors.json
 
 # Local secrets
 .env
+
+# screen recording used by core/tests/frame_builder.rs; keep local
+/windows_perfect_stream.bin
