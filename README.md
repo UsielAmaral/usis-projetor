@@ -21,6 +21,18 @@ Ele não é uma cópia do iProjection nem usa código da Epson. Recursos como co
 - Lembra os projetores já usados.
 - Se o segundo monitor não puder ser criado, mostra um erro. Nunca espelha sua tela principal no lugar dele.
 
+## Instalar
+
+**[Baixar o instalador (.deb)](https://github.com/UsielAmaral/usis-projetor/releases/latest/download/usis-projetor_amd64.deb)** para Ubuntu 24.04 ou Zorin OS 18, 64 bits. Há também as [outras versões](https://github.com/UsielAmaral/usis-projetor/releases).
+
+Na pasta onde o arquivo foi salvo, rode:
+
+```bash
+sudo apt install ./usis-projetor_amd64.deb
+```
+
+Depois, abra **USIS Projetor** no menu de aplicativos.
+
 ## Como usar
 
 1. Ligue o projetor e deixe-o na mesma rede do computador.
