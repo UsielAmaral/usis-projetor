@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use libremp_core::config::{self, SavedProjector, SavedProjectors};
 use libremp_core::session::{self, CastError, CastEvent, CastOptions, FailKind};
+use libremp_core::users::{self, Presence};
 use libremp_core::wifi::{self, WifiNetwork};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -19,9 +20,11 @@ enum CamCmd {
     Stop,
 }
 
-// running cast: stop flag + its thread
+// running cast, or connection that shows nothing: stop flag + its thread
 struct Cast {
     running: Arc<AtomicBool>,
+    // connected job: send our picture too
+    showing: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -259,7 +262,17 @@ async fn discover_projectors() -> Result<Vec<ProjectorInfo>, String> {
         let _ = socket.send_to(hello, format!("{b}:3629")).await;
         let _ = socket.send_to(connect, format!("{b}:3629")).await;
     }
-    let _ = socket.send_to(eemp_probe, "255.255.255.255:3620").await;
+    for b in &targets {
+        let _ = socket.send_to(eemp_probe, format!("{b}:3620")).await;
+    }
+    // networks that drop broadcast: ask every host of own /24 and saved projectors one by one
+    let mut hosts = local_hosts();
+    if let Ok(store) = blocking(SavedProjectors::load).await {
+        hosts.extend(store.projectors.iter().filter_map(|p| p.last_ip.parse::<std::net::Ipv4Addr>().ok()));
+    }
+    for h in &hosts {
+        let _ = socket.send_to(hello, (*h, 3629)).await;
+    }
 
     let mut found: Vec<ProjectorInfo> = Vec::new();
     let mut buf = [0u8; 2048];
@@ -292,6 +305,25 @@ fn local_broadcasts() -> Vec<std::net::Ipv4Addr> {
                 if mask != 0 && mask != u32::MAX && !out.contains(&b) {
                     out.push(b);
                 }
+            }
+        }
+    }
+    out
+}
+
+// every host of the /24 around each own address (own address left out)
+fn local_hosts() -> Vec<std::net::Ipv4Addr> {
+    let mut out = Vec::new();
+    for b in local_broadcasts() {
+        // connected udp socket names the interface address; nothing is sent
+        let Ok(s) = std::net::UdpSocket::bind("0.0.0.0:0") else { continue };
+        let _ = s.set_broadcast(true);
+        let Ok(std::net::SocketAddr::V4(me)) = s.connect((b, 3629)).and_then(|_| s.local_addr()) else { continue };
+        let [a, b2, c, d] = me.ip().octets();
+        for n in 1..=254u8 {
+            let h = std::net::Ipv4Addr::new(a, b2, c, n);
+            if n != d && !out.contains(&h) {
+                out.push(h);
             }
         }
     }
@@ -356,6 +388,79 @@ struct CastEnd {
     error: Option<CastError>,
 }
 
+// one projector job at a time. live one = refuse; one still winding down = wait for it
+async fn wait_old_job(state: &AppState) -> Result<(), String> {
+    let old = lock(&state.cast).take();
+    if let Some(c) = old {
+        if !c.thread.is_finished() && c.running.load(Ordering::Relaxed) {
+            *lock(&state.cast) = Some(c);
+            return Err("Already connected.".into());
+        }
+        let _ = blocking(move || c.thread.join()).await;
+    }
+    Ok(())
+}
+
+// run job (stop flag, showing flag) on its own thread; its end goes out on "cast-end"
+fn start_job(
+    app: AppHandle,
+    state: &AppState,
+    id: u32,
+    job: impl FnOnce(&AtomicBool, &AtomicBool, &AppHandle) -> Result<(), CastError> + Send + 'static,
+) -> Result<(), String> {
+    let running = Arc::new(AtomicBool::new(true));
+    let showing = Arc::new(AtomicBool::new(false));
+    let (flag, show) = (running.clone(), showing.clone());
+    let thread = std::thread::Builder::new()
+        .name("cast".into())
+        .spawn(move || {
+            let error = match std::panic::catch_unwind(AssertUnwindSafe(|| job(&flag, &show, &app))) {
+                Ok(r) => r.err(),
+                Err(_) => Some(CastError { kind: FailKind::Unreachable, message: "Stopped because of an internal error.".into() }),
+            };
+            let _ = app.emit("cast-end", CastEnd { id, error });
+        })
+        .map_err(|e| format!("Could not start: {e}"))?;
+    *lock(&state.cast) = Some(Cast { running, showing, thread });
+    Ok(())
+}
+
+// typed keyword, none when blank
+fn clean_keyword(keyword: Option<String>) -> Option<String> {
+    keyword.map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+}
+
+// connect without showing anything. list of computers and progress on "cast-event", end on "cast-end"; stop_cast leaves
+#[tauri::command]
+async fn join_projector(app: AppHandle, state: State<'_, AppState>, cast_id: u32, ip: String, keyword: Option<String>) -> Result<(), String> {
+    let ip = ip.parse::<std::net::Ipv4Addr>().map_err(|e| e.to_string())?;
+    wait_old_job(&state).await?;
+    let opts = CastOptions {
+        projector_ip: Some(ip),
+        keyword: clean_keyword(keyword),
+        give_up_after: Some(3),
+        extend: true,
+        ..Default::default()
+    };
+    start_job(app, &state, cast_id, move |running, showing, app| {
+        session::run_joined(&opts, running, showing, &|| session::open_grabber(&opts), &|event| {
+            let _ = app.emit("cast-event", CastUpdate { id: cast_id, event });
+        })
+    })
+}
+
+// show this computer on the projector as second monitor, or stop showing. connection stays
+#[tauri::command]
+fn set_showing(state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    match lock(&state.cast).as_ref() {
+        Some(c) if !c.thread.is_finished() && c.running.load(Ordering::Relaxed) => {
+            c.showing.store(on, Ordering::Relaxed);
+            Ok(())
+        }
+        _ => Err("Not connected.".into()),
+    }
+}
+
 // start cast thread. progress on "cast-event", end on "cast-end"
 #[tauri::command]
 async fn start_cast(
@@ -368,52 +473,30 @@ async fn start_cast(
     keyword: Option<String>,
     extend: bool,
 ) -> Result<(), String> {
-    // live cast = refuse; one still winding down = wait for it
-    let old = lock(&state.cast).take();
-    if let Some(c) = old {
-        if !c.thread.is_finished() && c.running.load(Ordering::Relaxed) {
-            *lock(&state.cast) = Some(c);
-            return Err("Already casting.".into());
-        }
-        let _ = blocking(move || c.thread.join()).await;
-    }
-
+    wait_old_job(&state).await?;
     let key = ssid.clone();
     let password = if password.is_empty() { blocking(move || config::load_password(&key)).await?.unwrap_or_default() } else { password };
     let opts = CastOptions {
         ssid,
         password,
         projector_ip: ip.and_then(|s| s.parse().ok()),
-        keyword: keyword.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
+        keyword: clean_keyword(keyword),
         give_up_after: Some(3),
         full_frames_only: false,
         extend,
     };
-    let running = Arc::new(AtomicBool::new(true));
-    let flag = running.clone();
-    let thread = std::thread::Builder::new()
-        .name("cast".into())
-        .spawn(move || {
-            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                session::run(&opts, &flag, &mut |event| {
-                    let _ = app.emit("cast-event", CastUpdate { id: cast_id, event });
-                })
-            }));
-            let error = match result {
-                Ok(r) => r.err(),
-                Err(_) => Some(CastError { kind: FailKind::Unreachable, message: "Casting stopped because of an internal error.".into() }),
-            };
-            let _ = app.emit("cast-end", CastEnd { id: cast_id, error });
+    start_job(app, &state, cast_id, move |running, _, app| {
+        session::run(&opts, running, &mut |event| {
+            let _ = app.emit("cast-event", CastUpdate { id: cast_id, event });
         })
-        .map_err(|e| format!("Could not start casting: {e}"))?;
-    *lock(&state.cast) = Some(Cast { running, thread });
-    Ok(())
+    })
 }
 
 // tell cast to stop, give it time to say goodbye (bounded)
 fn stop_cast_blocking(state: &AppState, wait: Duration) {
     let Some(c) = lock(&state.cast).take() else { return };
     c.running.store(false, Ordering::Relaxed);
+    c.showing.store(false, Ordering::Relaxed);
     let deadline = Instant::now() + wait;
     while !c.thread.is_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
@@ -443,6 +526,20 @@ async fn stop_cast(app: AppHandle) -> Result<(), String> {
 async fn probe_projector(ip: String) -> Result<bool, String> {
     let Ok(ip) = ip.parse::<std::net::Ipv4Addr>() else { return Ok(false) };
     blocking(move || std::net::TcpStream::connect_timeout(&(ip, 3620).into(), Duration::from_millis(800)).is_ok()).await
+}
+
+// true if some computer is on projector. none = it did not answer
+#[tauri::command]
+async fn projector_in_use(ip: String) -> Result<Option<bool>, String> {
+    let Ok(ip) = ip.parse::<std::net::Ipv4Addr>() else { return Ok(None) };
+    blocking(move || users::in_use(ip).ok()).await
+}
+
+// other computers on projector. joins for a moment when it is busy; picture stays as it is
+#[tauri::command]
+async fn who_is_connected(ip: String, keyword: Option<String>) -> Result<Presence, String> {
+    let ip = ip.parse::<std::net::Ipv4Addr>().map_err(|e| e.to_string())?;
+    blocking(move || users::who(ip, keyword.as_deref())).await?.map_err(|e| e.to_string())
 }
 
 // kill, logout or ctrl+c: quit the normal way, so exit handler says goodbye and projector does not freeze on last frame
@@ -494,9 +591,13 @@ pub fn run() {
             save_projector,
             forget_projector,
             connect_to_wifi,
+            join_projector,
+            set_showing,
             start_cast,
             stop_cast,
-            probe_projector
+            probe_projector,
+            projector_in_use,
+            who_is_connected
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

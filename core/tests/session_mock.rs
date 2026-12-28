@@ -47,6 +47,7 @@ struct Seen {
     video: Vec<u8>,
     goodbye: bool,
     keepalives: usize,
+    layouts: usize,
 }
 
 // 0x0015 payload: mac, zero head to 26, u16 be length, 2 bytes, one record: type 8, 9 flag bytes
@@ -102,7 +103,10 @@ fn fake_projector(status: u8, keepalive: bool) -> Arc<Mutex<Seen>> {
         auth.write_all(&eemp(0x0110, &[])).unwrap();
         thread::sleep(Duration::from_millis(800));
         auth.write_all(&eemp(0x0016, &[])).unwrap();
-        // count 0x000A till goodbye 0x0104
+        // real projector sends new 0x010E after each 0x0108: answering all of them never ends
+        auth.write_all(&eemp(0x010E, &[])).unwrap();
+        s.lock().unwrap().layouts = 1;
+        // count 0x000A and 0x0108 till goodbye 0x0104
         let mut seen = Vec::new();
         let mut buf = [0u8; 4096];
         auth.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
@@ -114,6 +118,11 @@ fn fake_projector(status: u8, keepalive: bool) -> Arc<Mutex<Seen>> {
                 .map(|w| u32::from_le_bytes(w[12..16].try_into().unwrap()))
                 .collect();
             s.lock().unwrap().keepalives = cmds.iter().filter(|&&c| c == 0x000A).count();
+            let layouts = 1 + cmds.iter().filter(|&&c| c == 0x0108).count();
+            for _ in s.lock().unwrap().layouts..layouts {
+                let _ = auth.write_all(&eemp(0x010E, &[]));
+            }
+            s.lock().unwrap().layouts = layouts;
             if cmds.contains(&0x0104) {
                 s.lock().unwrap().goodbye = true;
                 let _ = auth.write_all(&eemp(0x0105, &[]));
@@ -235,7 +244,7 @@ fn fake_projector_session() {
 
     let seen = seen.lock().unwrap();
     assert!(seen.goodbye, "client sends 0x0104 on stop");
-    assert_eq!(seen.keepalives, 0, "no 0x000A unless projector asks");
+    assert_eq!(seen.layouts, 1, "0x0108 sent once, not for every 0x010E");
     let b = blocks(&seen.video);
     assert_eq!(b[0], (true, 4, 1024 * 768), "first frame whole, with meta");
     let partial: Vec<_> = b[1..].iter().filter(|x| x.2 < 1024 * 768).collect();
@@ -243,8 +252,8 @@ fn fake_projector_session() {
     assert!(partial.iter().all(|x| !x.0 && x.2 <= 2 * 64 * 32), "parts small, no meta: {b:?}");
     drop(seen);
 
-    // projector asks for two-way keep-alive: 0x000A every 5 s while casting
-    let seen = fake_projector(0, true);
+    // 0x000A every 5 s while casting, also for a projector that does not list it (x39)
+    let seen = fake_projector(0, false);
     let running = Arc::new(AtomicBool::new(true));
     let r = running.clone();
     let caster = thread::spawn(move || {

@@ -349,12 +349,12 @@ pub fn detect_grabber() -> Result<Box<dyn FrameGrabber>, String> {
 
 // frame part projector really shows: it cuts ~5.5% off every edge (overscan, seen in grid photo of RESEARCHLAB)
 pub const VISIBLE: (u32, u32, u32, u32) = (56, 42, 912, 684);
-// projector shows the 4:3 frame stretched to 16:9, so one frame pixel looks 4/3 wide (circle test).
-// ponytail: both measured on RESEARCHLAB only; make them a per-projector setting if another projector differs
-const PIXEL_ASPECT: (u64, u64) = (4, 3);
+// frame pixel shape on the wall. epson x39 (native 4:3) shows square pixels, so 16:9 gets black bars above and below.
+// RESEARCHLAB stretched the frame to 16:9 instead (4, 3); make it a per-projector setting if one like that shows up
+const PIXEL_ASPECT: (u64, u64) = (1, 1);
 
 // where sw x sh screen sits in stream frame so it looks right on the wall: inside visible part, centered, even edges.
-// 16:9 screen fills all of it (stretched in frame, undone by projector)
+// keeps the screen's shape, black bars fill the rest
 pub fn fit_rect(sw: u32, sh: u32) -> (u32, u32, u32, u32) {
     let ((vx, vy, vw, vh), (pn, pd)) = (VISIBLE, PIXEL_ASPECT);
     let (sw, sh, fw, fh) = (sw.max(1) as u64, sh.max(1) as u64, vw as u64, vh as u64);
@@ -539,13 +539,13 @@ pub fn capture_windows() -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    // 16:9 fills visible part; 16:10 and 4:3 get side bars, ultrawide gets top/bottom bars
+    // 4:3 fills visible part; wider screens get top/bottom bars, shape kept
     #[test]
     fn fit_rect_looks_right_on_wall() {
-        assert_eq!(fit_rect(1920, 1080), VISIBLE);
-        assert_eq!(fit_rect(1920, 1200), (102, 42, 820, 684));
-        assert_eq!(fit_rect(1024, 768), (170, 42, 684, 684));
-        assert_eq!(fit_rect(2560, 1080), (56, 128, 912, 512));
+        assert_eq!(fit_rect(1920, 1080), (56, 128, 912, 512));
+        assert_eq!(fit_rect(1920, 1200), (56, 98, 912, 570));
+        assert_eq!(fit_rect(1024, 768), VISIBLE);
+        assert_eq!(fit_rect(2560, 1080), (56, 192, 912, 384));
     }
 
     // fine black/white stripes average to gray, not lost to dropped pixels; bars stay black

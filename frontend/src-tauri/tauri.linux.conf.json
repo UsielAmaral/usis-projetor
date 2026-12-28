@@ -3,7 +3,7 @@
     "windows": [
       {
         "title": "USIS Projetor",
-        "width": 520,
+        "width": 720,
         "height": 560,
         "resizable": true,
         "minWidth": 420,

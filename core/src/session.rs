@@ -1,6 +1,6 @@
 //! One cast: grab screen, talk to projector, send only changed parts, retry till told stop.
 
-use std::io::{self, Write};
+use std::io;
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::capture::{self, FrameGrabber};
 use crate::protocol::{self, VideoTile};
+use crate::users::{self, Joined, User};
 use crate::{STREAM_H, STREAM_W};
 
 const TARGET_FPS: u64 = 24;
@@ -42,6 +43,10 @@ pub struct CastOptions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum CastEvent {
+    // on the projector. list of everyone, again on each change; showing = our picture is being sent
+    Joined { projector: String, me: Ipv4Addr, users: Vec<User>, showing: bool },
+    // could not make the monitor; still connected
+    ShowFailed { kind: FailKind },
     Sharing,
     Connecting { attempt: u32 },
     Casting { projector: String },
@@ -53,6 +58,7 @@ pub enum CastEvent {
 #[serde(rename_all = "snake_case")]
 pub enum FailKind {
     Capture,
+    NotWayland,
     Rejected,
     Unreachable,
 }
@@ -79,12 +85,97 @@ pub struct Rect {
     pub h: u16,
 }
 
+// virtual monitor needs wayland: say so before asking desktop or projector anything
+fn check_session(opts: &CastOptions) -> Result<(), CastError> {
+    if cfg!(target_os = "linux") && opts.extend && capture::detect_backend() != capture::CaptureBackend::LinuxWaylandPortal {
+        return Err(CastError {
+            kind: FailKind::NotWayland,
+            message: "O segundo monitor exige uma sessão Wayland no Linux.".into(),
+        });
+    }
+    Ok(())
+}
+
+// screen to send
+pub fn open_grabber(opts: &CastOptions) -> Result<Box<dyn FrameGrabber>, CastError> {
+    check_session(opts)?;
+    let grabber = if opts.extend { capture::extend_grabber() } else { capture::detect_grabber() };
+    grabber.map_err(|message| CastError { kind: FailKind::Capture, message })
+}
+
 // pick screen grabber, then cast till stop flag drops
 pub fn run(opts: &CastOptions, running: &AtomicBool, on_event: &mut dyn FnMut(CastEvent)) -> Result<(), CastError> {
+    check_session(opts)?;
     on_event(CastEvent::Sharing);
-    let grabber = if opts.extend { capture::extend_grabber() } else { capture::detect_grabber() };
-    let mut grabber = grabber.map_err(|message| CastError { kind: FailKind::Capture, message })?;
+    let mut grabber = open_grabber(opts)?;
     run_with(opts, grabber.as_mut(), running, on_event)
+}
+
+// be on the projector till running drops. showing = send our picture too; turn it on and off at will.
+// monitor is made only when showing starts, and we stay connected while desktop asks the user about it.
+// showing starts in the same login. ponytail: stopping says goodbye and logs in again, the only way proven on x39
+pub fn run_joined(
+    opts: &CastOptions,
+    running: &AtomicBool,
+    showing: &AtomicBool,
+    open_grabber: &dyn Fn() -> Result<Box<dyn FrameGrabber>, CastError>,
+    on_event: &(dyn Fn(CastEvent) + Sync),
+) -> Result<(), CastError> {
+    let on = |f: &AtomicBool| f.load(Ordering::Relaxed);
+    let ip = opts.projector_ip.ok_or_else(|| CastError { kind: FailKind::Unreachable, message: "No projector address.".into() })?;
+    let mut retry = false;
+    while on(running) {
+        let mut joined = match users::join(ip, opts.keyword.as_deref()) {
+            Ok(j) => j,
+            // projector may need a moment after we stopped showing
+            Err(e) if retry && e.kind == FailKind::Unreachable => {
+                eprintln!("[*] Joining again: {e}");
+                retry = false;
+                nap(Duration::from_secs(1), running);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let ready = AtomicBool::new(false);
+        let grabber = std::thread::scope(|s| {
+            let stay = s.spawn(|| {
+                joined.wait(&|| on(running) && !on(&ready), &mut |name, me, users| {
+                    on_event(CastEvent::Joined { projector: name.into(), me, users: users.to_vec(), showing: false })
+                })
+            });
+            let mut grabber = None;
+            while !stay.is_finished() {
+                if on(showing) {
+                    on_event(CastEvent::Sharing);
+                    match open_grabber() {
+                        // stopped while desktop asked: drop it
+                        Ok(g) if on(showing) => {
+                            grabber = Some(g);
+                            ready.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            eprintln!("[-] No monitor to show: {e}");
+                            showing.store(false, Ordering::Relaxed);
+                            on_event(CastEvent::ShowFailed { kind: e.kind });
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let end = stay.join().unwrap_or_else(|_| Err(CastError { kind: FailKind::Unreachable, message: "Internal error.".into() }));
+            end.map(|_| grabber)
+        })?;
+        match grabber {
+            Some(mut g) => {
+                cast(opts, g.as_mut(), Some(joined), showing, &mut |e| on_event(e))?;
+                retry = true;
+            }
+            None => joined.leave(),
+        }
+    }
+    Ok(())
 }
 
 // cast with given grabber. reconnect on drop, give up after n failed connects
@@ -94,12 +185,29 @@ pub fn run_with(
     running: &AtomicBool,
     on_event: &mut dyn FnMut(CastEvent),
 ) -> Result<(), CastError> {
+    cast(opts, grabber, None, running, on_event)
+}
+
+// joined = session to use first, instead of a new login
+fn cast(
+    opts: &CastOptions,
+    grabber: &mut dyn FrameGrabber,
+    mut joined: Option<Joined>,
+    running: &AtomicBool,
+    on_event: &mut dyn FnMut(CastEvent),
+) -> Result<(), CastError> {
+    // person can take the screen back with one click, so give way. command line has no such button: keeps sending
+    let give_way = joined.is_some();
     let full_only = opts.full_frames_only || std::env::var_os("LIBREMP_FULL_FRAMES").is_some_and(|v| v == "1");
     let mut failures = 0u32;
     while running.load(Ordering::Relaxed) {
         on_event(CastEvent::Connecting { attempt: failures + 1 });
+        let client = match joined.take() {
+            Some(j) => protocol::EpsonClient::show(j),
+            None => protocol::EpsonClient::connect(&opts.password, &opts.ssid, opts.projector_ip, opts.keyword.as_deref()),
+        };
         let mut client =
-            match protocol::EpsonClient::connect(&opts.password, &opts.ssid, opts.projector_ip, opts.keyword.as_deref()) {
+            match client {
                 Ok(c) => c,
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
                     eprintln!("[-] Connection refused: {e}");
@@ -128,7 +236,7 @@ pub fn run_with(
             };
         failures = 0;
         on_event(CastEvent::Casting { projector: client.name.clone() });
-        let reason = stream(&mut client, grabber, running, full_only);
+        let reason = stream(&mut client, grabber, running, full_only, give_way, on_event);
         if !running.load(Ordering::Relaxed) {
             eprintln!("\n[*] Stop requested, disconnecting...");
             client.disconnect();
@@ -177,7 +285,14 @@ fn encode_all(screen: &[u8], rects: &[Rect]) -> Vec<Vec<u8>> {
 }
 
 // keep session alive, grab, send whole or changed parts, hold fps
-fn stream(client: &mut protocol::EpsonClient, grabber: &mut dyn FrameGrabber, running: &AtomicBool, full_only: bool) -> String {
+fn stream(
+    client: &mut protocol::EpsonClient,
+    grabber: &mut dyn FrameGrabber,
+    running: &AtomicBool,
+    full_only: bool,
+    give_way: bool,
+    on_event: &mut dyn FnMut(CastEvent),
+) -> String {
     let my_ip = client.my_ip;
     let tile = tile_limit(client.caps.max_tile);
     let (sw, sh) = (STREAM_W, STREAM_H);
@@ -185,7 +300,8 @@ fn stream(client: &mut protocol::EpsonClient, grabber: &mut dyn FrameGrabber, ru
     let whole = split_tile(&Rect { x: 0, y: 0, w: sw as u16, h: sh as u16 }, tile);
     let frame_budget = Duration::from_micros(1_000_000 / TARGET_FPS);
     let mut last_audio = Instant::now();
-    let mut last_heartbeat = Instant::now();
+    let mut told: Option<Vec<User>> = None;
+    let mut was_shown = false;
     let mut last_full = Instant::now();
     let mut prev: Option<Vec<u8>> = None;
     let mut sent = 0u64;
@@ -197,9 +313,19 @@ fn stream(client: &mut protocol::EpsonClient, grabber: &mut dyn FrameGrabber, ru
         if let Err(e) = client.service_control() {
             return format!("Control channel: {e}");
         }
-        if last_heartbeat.elapsed() > Duration::from_secs(30) {
-            let _ = client.s_auth.write_all(&protocol::response_0x0108(my_ip));
-            last_heartbeat = Instant::now();
+        if let Some(users) = client.users.take().filter(|u| told.as_ref() != Some(u)) {
+            let shown = users.iter().any(|u| u.ip == my_ip && u.on_screen);
+            // another computer took the screen: stop, never take it back by ourselves
+            let lost = give_way && was_shown && !shown;
+            was_shown |= shown;
+            if lost {
+                running.store(false, Ordering::Relaxed);
+            }
+            on_event(CastEvent::Joined { projector: client.name.clone(), me: my_ip, users: users.clone(), showing: !lost });
+            if lost {
+                return "another computer took the screen".into();
+            }
+            told = Some(users);
         }
         if last_audio.elapsed() > Duration::from_secs(1) {
             last_audio = Instant::now() - AUDIO_SLICE;

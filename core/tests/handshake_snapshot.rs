@@ -43,13 +43,13 @@ fn registration_response_yields_projector_name_and_mac() {
 
 #[test]
 fn auth_matches_windows_byte_for_byte() {
-    assert_eq!(auth_payload(MY_IP, PROJ_IP, &MAC, b"RESEARCHLAB", None), unhex(WIN_AUTH));
+    assert_eq!(auth_payload(MY_IP, PROJ_IP, &MAC, b"RESEARCHLAB", None, "PC"), unhex(WIN_AUTH));
 }
 
 #[test]
 fn auth_tag_0x0b_does_not_depend_on_name_length() {
     // 0x0B at byte 142 is tlv tag, not name length (len RESEARCHLAB = 11 hid it)
-    let p = auth_payload(MY_IP, PROJ_IP, &MAC, b"EBC0E9E5", None);
+    let p = auth_payload(MY_IP, PROJ_IP, &MAC, b"EBC0E9E5", None, "PC");
     assert_eq!(p.len(), 264);
     assert_eq!(&p[142..146], &[0x0b, 0, 0, 0]);
     assert_eq!(&p[192..200], b"EBC0E9E5");
@@ -58,8 +58,8 @@ fn auth_tag_0x0b_does_not_depend_on_name_length() {
 
 #[test]
 fn keyword_only_fills_the_field_after_the_mac() {
-    let plain = auth_payload(MY_IP, PROJ_IP, &MAC, b"RESEARCHLAB", None);
-    let keyed = auth_payload(MY_IP, PROJ_IP, &MAC, b"RESEARCHLAB", Some("2270"));
+    let plain = auth_payload(MY_IP, PROJ_IP, &MAC, b"RESEARCHLAB", None, "PC");
+    let keyed = auth_payload(MY_IP, PROJ_IP, &MAC, b"RESEARCHLAB", Some("2270"), "PC");
     assert_eq!(plain.len(), keyed.len());
     assert_eq!(&keyed[74..78], b"2270");
     assert!(keyed[78..90].iter().all(|&b| b == 0), "keyword field stays zero-padded");
@@ -70,8 +70,8 @@ fn keyword_only_fills_the_field_after_the_mac() {
 
 #[test]
 fn response_0x0108_matches_windows_and_rewrites_local_ip() {
-    assert_eq!(response_0x0108(MY_IP), unhex(WIN_0108));
-    let r = response_0x0108(Ipv4Addr::new(10, 0, 0, 5));
+    assert_eq!(response_0x0108(MY_IP, "PC", 1), unhex(WIN_0108));
+    let r = response_0x0108(Ipv4Addr::new(10, 0, 0, 5), "PC", 1);
     assert!(!r.windows(4).any(|w| w == [192, 168, 88, 2]), "stale baked IP remains");
     assert!(r.windows(4).any(|w| w == [10, 0, 0, 5]), "new IP not written");
 }
@@ -130,4 +130,15 @@ fn eemp_buffer_skips_bogus_length() {
     let got = buf.take();
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].0, 0x0002);
+}
+
+// name longer than windows capture's "PC": message and both record lengths grow with it
+#[test]
+fn login_carries_computer_name() {
+    let p = auth_payload(MY_IP, PROJ_IP, &MAC, b"RESEARCHLAB", None, "NOTEBOOK1");
+    let at = |i: usize| u32::from_le_bytes(p[i..i + 4].try_into().unwrap());
+    // sizes seen from iProjection with this 9-letter name
+    assert_eq!((p.len(), at(16), at(94), at(102)), (278, 258, 0xb4, 0x46));
+    let name: Vec<u8> = "NOTEBOOK1".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert!(p.windows(name.len()).any(|w| w == name));
 }

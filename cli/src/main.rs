@@ -45,7 +45,7 @@ fn main() {
     }
     if let Err(e) = result {
         eprintln!("[-] {e}");
-        std::process::exit(if e.kind == FailKind::Capture { 3 } else { 2 });
+        std::process::exit(if matches!(e.kind, FailKind::Capture | FailKind::NotWayland) { 3 } else { 2 });
     }
 }
 

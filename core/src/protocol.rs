@@ -14,28 +14,30 @@ use std::os::windows::io::AsRawSocket;
 use std::process::Command;
 
 use crate::hex;
+use crate::users::{self, Joined, User};
 
 // epson simple ap address, tried last
 const DEFAULT_PROJECTOR_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 88, 1);
-const PORT_CONTROL: u16 = 3620;
-const PORT_VIDEO: u16 = 3621;
+pub(crate) const PORT_CONTROL: u16 = 3620;
+pub(crate) const PORT_VIDEO: u16 = 3621;
 // bounded connect: wrong address fail in seconds, not os ~2 min
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 // eemp commands seen in windows capture
 const CMD_REGISTER: u32 = 0x0002;
-const CMD_REGISTER_INFO: u32 = 0x0003;
-const CMD_REGISTER_MAC: u32 = 0x0015;
-const CMD_AUTH_OK: u32 = 0x0102;
-const CMD_DISCONNECT: u32 = 0x0104;
-const CMD_DISCONNECT_OK: u32 = 0x0105;
-const CMD_STATUS_QUERY: u32 = 0x010E;
+pub(crate) const CMD_REGISTER_INFO: u32 = 0x0003;
+pub(crate) const CMD_REGISTER_MAC: u32 = 0x0015;
+pub(crate) const CMD_AUTH_OK: u32 = 0x0102;
+pub(crate) const CMD_DISCONNECT: u32 = 0x0104;
+pub(crate) const CMD_DISCONNECT_OK: u32 = 0x0105;
+pub(crate) const CMD_STATUS_QUERY: u32 = 0x010E;
+const CMD_LAYOUT: u32 = 0x0108;
 const CMD_READY: u32 = 0x0110;
 const CMD_STREAM_GO: u32 = 0x0016;
 // bare-header keep-alive, seen in iProjection 4.10 CKeepAlive::Exec
-const CMD_KEEPALIVE: u32 = 0x000A;
-// iProjection sends it every 5 s when projector has two-way keep-alive
-const KEEPALIVE_EVERY: Duration = Duration::from_secs(5);
+pub(crate) const CMD_KEEPALIVE: u32 = 0x000A;
+// 5 s as iProjection 4.10. sent always: x39 closes a silent session after ~60 s, though it does not list this feature
+pub(crate) const KEEPALIVE_EVERY: Duration = Duration::from_secs(5);
 
 // every ipv4 default gateway, route-table order. projector often is one
 fn default_gateways() -> Vec<Ipv4Addr> {
@@ -99,7 +101,7 @@ fn projector_candidates(override_ip: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
 }
 
 // tcp connect: no nagle, keepalive, bounded
-fn open(ip: Ipv4Addr, port: u16) -> io::Result<TcpStream> {
+pub(crate) fn open(ip: Ipv4Addr, port: u16) -> io::Result<TcpStream> {
     let s = TcpStream::connect_timeout(&SocketAddr::from((ip, port)), CONNECT_TIMEOUT)?;
     s.set_nodelay(true)?;
     enable_tcp_keepalive(&s);
@@ -170,7 +172,7 @@ fn eemp_messages(data: &[u8]) -> Vec<(u32, Vec<u8>)> {
 }
 
 // one blocking read into buffer; false = timeout, closed or error
-fn fill(stream: &mut TcpStream, ctl: &mut EempBuf, timeout: Duration) -> bool {
+pub(crate) fn fill(stream: &mut TcpStream, ctl: &mut EempBuf, timeout: Duration) -> bool {
     stream.set_read_timeout(Some(timeout)).ok();
     let mut chunk = [0u8; 4096];
     match stream.read(&mut chunk) {
@@ -182,12 +184,32 @@ fn fill(stream: &mut TcpStream, ctl: &mut EempBuf, timeout: Duration) -> bool {
     }
 }
 
-// answer every heartbeat query (0x010E) in msgs, give back their cmds
-fn answer_queries(s_auth: &mut TcpStream, my_ip: Ipv4Addr, msgs: Vec<(u32, Vec<u8>)>) -> io::Result<Vec<u32>> {
+// 0x0108 with us in it. our number comes from the list; 1 when list is missing
+fn take_screen(s_auth: &mut TcpStream, my_ip: Ipv4Addr, list: Option<&[User]>) -> io::Result<()> {
+    let number = list.unwrap_or_default().iter().find(|u| u.ip == my_ip).map_or(1, |u| u.number);
+    s_auth.write_all(&response_0x0108(my_ip, &users::computer_name(), number))?;
+    eprintln!("[+]    Sent 0x0108 response");
+    Ok(())
+}
+
+// answer first status (0x010E) of session with 0x0108, like windows; give back all cmds. only first: projector
+// sends new 0x010E after each 0x0108, so answering all loops without end (182/s on X39). users = newest list seen
+fn answer_first_query(
+    s_auth: &mut TcpStream,
+    my_ip: Ipv4Addr,
+    msgs: Vec<(u32, Vec<u8>)>,
+    answered: &mut bool,
+    users: &mut Option<Vec<User>>,
+) -> io::Result<Vec<u32>> {
     let mut cmds = Vec::with_capacity(msgs.len());
-    for (cmd, _) in msgs {
+    for (cmd, p) in msgs {
         if cmd == CMD_STATUS_QUERY {
-            s_auth.write_all(&response_0x0108(my_ip))?;
+            let list = users::parse_users(&p);
+            if !*answered {
+                take_screen(s_auth, my_ip, list.as_deref())?;
+                *answered = true;
+            }
+            *users = list.or(users.take());
         }
         cmds.push(cmd);
     }
@@ -195,7 +217,7 @@ fn answer_queries(s_auth: &mut TcpStream, my_ip: Ipv4Addr, msgs: Vec<(u32, Vec<u
 }
 
 // 20-byte eemp header: magic, sender ip, cmd, len (le)
-fn eemp_header(my_ip: Ipv4Addr, cmd: u32, payload_len: u32) -> Vec<u8> {
+pub(crate) fn eemp_header(my_ip: Ipv4Addr, cmd: u32, payload_len: u32) -> Vec<u8> {
     let mut h = Vec::with_capacity(20);
     h.extend_from_slice(b"EEMP0100");
     h.extend_from_slice(&my_ip.octets());
@@ -330,18 +352,21 @@ pub fn parse_registration_response(data: &[u8]) -> ProjectorIdentity {
     id
 }
 
-// login (0x0101), byte-same as windows w/o keyword. ponytail: keyword spot from rhino pin tool, untested on keyword hardware
+// login (0x0101), byte-same as windows w/o keyword. pc = name other computers see for us. ponytail: keyword spot from rhino pin tool, untested on keyword hardware
 pub fn auth_payload(
     my_ip: Ipv4Addr,
     proj_ip: Ipv4Addr,
     mac: &[u8; 6],
     name: &[u8],
     keyword: Option<&str>,
+    pc: &str,
 ) -> Vec<u8> {
     let my = my_ip.octets();
     let proj = proj_ip.octets();
+    let pc: Vec<u8> = pc.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let n = pc.len() as u32;
 
-    let mut p = eemp_header(my_ip, 0x0101, 244);
+    let mut p = eemp_header(my_ip, 0x0101, 240 + n);
     p.extend_from_slice(
         &hex::decode("0101000000380f000000000000ffffff0000000000020f0b0004000320200001ff00ff00ff00000810000000010e0000").unwrap(),
     );
@@ -354,10 +379,15 @@ pub fn auth_payload(
     }
     p.extend_from_slice(&keyword_field);
     p.extend_from_slice(&proj);
-    p.extend_from_slice(&hex::decode("a600000005000000380000000200000004000000").unwrap());
+    // all records, then user record: both lengths grow with our name
+    for v in [162 + n, 5, 52 + n, 2, 4] {
+        p.extend_from_slice(&v.to_le_bytes());
+    }
     p.extend_from_slice(&my);
-    // TLVs: 0x0C=0, 0x01="PC", 0x0B=0, 0x1C=(empty). 0x0B is a fixed tag, not a length.
-    p.extend_from_slice(&hex::decode("0c0000000400000000000000010000000400000050004300").unwrap());
+    // TLVs: 0x0C=0, 0x01=our name, 0x0B=0, 0x1C=(empty). 0x0B is a fixed tag, not a length.
+    p.extend_from_slice(&hex::decode("0c000000040000000000000001000000").unwrap());
+    p.extend_from_slice(&n.to_le_bytes());
+    p.extend_from_slice(&pc);
     p.extend_from_slice(&hex::decode("0b0000000400000000000000").unwrap());
     p.extend_from_slice(
         &hex::decode("1c00000000000000040000003600000001000000030000002a000000").unwrap(),
@@ -374,38 +404,32 @@ pub fn auth_payload(
     p
 }
 
-// reply to projector heartbeat query 0x010E
-pub fn response_0x0108(my_ip: Ipv4Addr) -> Vec<u8> {
-    let pcap_hex = concat!(
-        "45454d5030313030c0a858020801000048010000",
-        "0001000000000000000000000000000000000000",
-        "00000000000000000000000000000000000000000000000000000000",
-        "1401000005000000380000000200000004000000",
-        "c0a858020c00000004000000010000000100000004000000",
-        "500043000b00000004000000000000001c00000000000000",
-        "07000000440000000100000005000000380000000200000004000000",
-        "c0a858020c00000004000000010000000100000004000000",
-        "500043000b00000004000000000000001c00000000000000",
-        "08000000800000000400000005000000380000000200000004000000",
-        "c0a858020c00000004000000010000000100000004000000",
-        "500043000b00000004000000010100001c00000000000000",
-        "000000000c000000020000000400000002000000",
-        "000000000c000000020000000400000003000000",
-        "000000000c000000020000000400000004000000",
-    );
-    let mut raw = hex::decode(pcap_hex).unwrap();
-    let old_ip: [u8; 4] = [192, 168, 88, 2];
-    let new_ip = my_ip.octets();
-    let mut i = 0;
-    while i + 3 < raw.len() {
-        if raw[i..i + 4] == old_ip {
-            raw[i..i + 4].copy_from_slice(&new_ip);
-            i += 4;
-        } else {
-            i += 1;
-        }
-    }
-    raw
+// u32 le type + u32 le size + data
+fn record(kind: u32, data: &[u8]) -> Vec<u8> {
+    let mut r = kind.to_le_bytes().to_vec();
+    r.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    r.extend_from_slice(data);
+    r
+}
+
+// reply to first projector status 0x010E: puts our picture on screen, alone. number = ours in projector's list
+pub fn response_0x0108(my_ip: Ipv4Addr, pc: &str, number: u32) -> Vec<u8> {
+    let name: Vec<u8> = pc.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let user = |state: [u8; 4]| {
+        let fields = [record(2, &my_ip.octets()), record(12, &number.to_le_bytes()), record(1, &name), record(11, &state), record(28, &[])];
+        record(5, &fields.concat())
+    };
+    let empty = |place: u32| record(0, &record(2, &place.to_le_bytes()));
+    let whole = [1u32.to_le_bytes().to_vec(), user([0; 4])].concat();
+    let quarters = [4u32.to_le_bytes().to_vec(), user([1, 1, 0, 0]), empty(2), empty(3), empty(4)].concat();
+    let body = [user([0; 4]), record(7, &whole), record(8, &quarters)].concat();
+
+    let mut p = eemp_header(my_ip, CMD_LAYOUT, 52 + body.len() as u32);
+    p.extend_from_slice(&[0, 1, 0, 0]);
+    p.extend_from_slice(&[0u8; 44]);
+    p.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    p.extend_from_slice(&body);
+    p
 }
 
 // video port channel init (0 = video, 1 = aux audio)
@@ -442,6 +466,10 @@ pub struct EpsonClient {
     // control bytes not yet a whole message
     ctl: EempBuf,
     last_keepalive: Instant,
+    // 0x0108 already sent this session
+    answered: bool,
+    // newest list of computers, taken by whoever shows it
+    pub users: Option<Vec<User>>,
 }
 
 impl EpsonClient {
@@ -516,11 +544,11 @@ impl EpsonClient {
         eprintln!("[*]    Authenticating...");
         let mut s_auth = open(proj_ip, PORT_CONTROL)?;
         let mut ctl = EempBuf::default();
-        s_auth.write_all(&auth_payload(my_ip, proj_ip, &mac, &name, keyword))?;
+        s_auth.write_all(&auth_payload(my_ip, proj_ip, &mac, &name, keyword, &users::computer_name()))?;
         if !fill(&mut s_auth, &mut ctl, Duration::from_secs(5)) {
             eprintln!("[*]    No auth reply (projector may be busy)");
         }
-        let mut msgs = ctl.take();
+        let msgs = ctl.take();
         // 0x0102 byte 51 (payload 30) = 0 means ok
         for (cmd, p) in &msgs {
             eprintln!("[+]    Auth reply cmd=0x{cmd:04x}, {} bytes", p.len() + 20);
@@ -532,13 +560,34 @@ impl EpsonClient {
             }
         }
 
+        Self::start_video(my_ip, proj_ip, name, id.caps, s_auth, ctl, msgs, false)
+    }
+
+    // we are logged in and showing nothing: go on screen in the same session, so projector never sees us leave
+    pub fn show(j: Joined) -> io::Result<Self> {
+        let Joined { me, ip, id, mut s, ctl, users } = j;
+        take_screen(&mut s, me, users.as_deref())?;
+        Self::start_video(me, ip, id.name.unwrap_or_default(), id.caps, s, ctl, Vec::new(), true)
+    }
+
+    // rest of handshake. msgs = read but not handled yet, answered = 0x0108 already sent
+    #[allow(clippy::too_many_arguments)]
+    fn start_video(
+        my_ip: Ipv4Addr,
+        proj_ip: Ipv4Addr,
+        name: Vec<u8>,
+        caps: ProjectorCaps,
+        mut s_auth: TcpStream,
+        mut ctl: EempBuf,
+        mut msgs: Vec<(u32, Vec<u8>)>,
+        mut answered: bool,
+    ) -> io::Result<Self> {
         // ── 3. Post-auth handshake: answer queries till 0x0110 ──────────
         eprintln!("[*]    Post-auth handshake...");
-        let (mut ready, mut stream_go) = (false, false);
+        let (mut ready, mut stream_go, mut users) = (false, false, None);
         for _ in 0..10 {
-            for cmd in answer_queries(&mut s_auth, my_ip, std::mem::take(&mut msgs))? {
+            for cmd in answer_first_query(&mut s_auth, my_ip, std::mem::take(&mut msgs), &mut answered, &mut users)? {
                 match cmd {
-                    CMD_STATUS_QUERY => eprintln!("[+]    Sent 0x0108 response"),
                     CMD_READY => ready = true,
                     CMD_STREAM_GO => stream_go = true,
                     _ => {}
@@ -574,7 +623,7 @@ impl EpsonClient {
                 eprintln!("[*]    No 0x0016 received, continuing...");
                 break;
             }
-            for cmd in answer_queries(&mut s_auth, my_ip, ctl.take())? {
+            for cmd in answer_first_query(&mut s_auth, my_ip, ctl.take(), &mut answered, &mut users)? {
                 eprintln!("[+]    Received cmd=0x{cmd:04x}");
                 stream_go |= cmd == CMD_STREAM_GO;
             }
@@ -595,12 +644,14 @@ impl EpsonClient {
             my_ip,
             proj_ip,
             name,
-            caps: id.caps,
+            caps,
             s_auth,
             s_video,
             s_aux,
             ctl,
             last_keepalive: Instant::now(),
+            answered,
+            users,
         })
     }
 
@@ -623,8 +674,8 @@ impl EpsonClient {
         eprintln!("[*] Goodbye reply: {:?}", seen.iter().map(|c| format!("0x{c:04x}")).collect::<Vec<_>>());
     }
 
-    // control upkeep, call often: answer heartbeat queries or projector resets after ~50 s, and send
-    // 0x000A keep-alive when projector wants it. nonblocking read: on windows a timed-out read breaks socket
+    // control upkeep, call often: read what projector says (answer first status if handshake missed it), and send
+    // 0x000A keep-alive. nonblocking read: on windows a timed-out read breaks socket
     pub fn service_control(&mut self) -> io::Result<()> {
         let mut chunk = [0u8; 4096];
         self.s_auth.set_nonblocking(true)?;
@@ -639,8 +690,8 @@ impl EpsonClient {
         };
         self.s_auth.set_nonblocking(false)?;
         read?;
-        answer_queries(&mut self.s_auth, self.my_ip, self.ctl.take())?;
-        if self.caps.two_way_keepalive() && self.last_keepalive.elapsed() >= KEEPALIVE_EVERY {
+        answer_first_query(&mut self.s_auth, self.my_ip, self.ctl.take(), &mut self.answered, &mut self.users)?;
+        if self.last_keepalive.elapsed() >= KEEPALIVE_EVERY {
             self.s_auth.write_all(&eemp_header(self.my_ip, CMD_KEEPALIVE, 0))?;
             self.last_keepalive = Instant::now();
         }
