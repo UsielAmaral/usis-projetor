@@ -274,6 +274,15 @@ async fn discover_projectors() -> Result<Vec<ProjectorInfo>, String> {
         let _ = socket.send_to(hello, (*h, 3629)).await;
     }
 
+    // some projectors (epson x39) stay silent on udp: knock on the control port of each host meanwhile
+    let mut knocks = tokio::task::JoinSet::new();
+    for h in hosts {
+        knocks.spawn(async move {
+            let open = tokio::time::timeout(Duration::from_millis(700), tokio::net::TcpStream::connect((h, 3620))).await;
+            matches!(open, Ok(Ok(_))).then_some(h)
+        });
+    }
+
     let mut found: Vec<ProjectorInfo> = Vec::new();
     let mut buf = [0u8; 2048];
     let start = Instant::now();
@@ -284,6 +293,18 @@ async fn discover_projectors() -> Result<Vec<ProjectorInfo>, String> {
                 found.push(ProjectorInfo { name: projector_name(&buf[..len], &ip), ip });
             }
         }
+    }
+    // port open and not heard on udp: ask its name (registration, no login); who does not answer as a projector is left out
+    let mut asks = tokio::task::JoinSet::new();
+    while let Some(open) = knocks.join_next().await {
+        if let Ok(Some(h)) = open {
+            if !found.iter().any(|p| p.ip == h.to_string()) {
+                asks.spawn_blocking(move || users::name_at(h).map(|name| ProjectorInfo { name, ip: h.to_string() }));
+            }
+        }
+    }
+    while let Some(p) = asks.join_next().await {
+        found.extend(p.ok().flatten());
     }
     Ok(found)
 }

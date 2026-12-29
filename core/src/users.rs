@@ -131,6 +131,13 @@ pub fn in_use(ip: Ipv4Addr) -> io::Result<bool> {
     register(ip).map(|r| r.2 && !casting_from_here(ip))
 }
 
+// name the projector at ip gives itself; none = no projector there. no login. for networks where udp discovery gets no answer
+pub fn name_at(ip: Ipv4Addr) -> Option<String> {
+    let name = register(ip).ok()?.1.name?;
+    let name = String::from_utf8_lossy(&name).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 // who else is on the projector. free projector: no login. busy one: join for a moment, read list, leave
 pub fn who(ip: Ipv4Addr, keyword: Option<&str>) -> io::Result<Presence> {
     let (me, id, in_use) = register(ip)?;

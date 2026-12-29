@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use libremp_core::session::{CastError, FailKind};
-use libremp_core::users::{computer_name, connected_to, in_use, join, parse_users, who, Presence, User};
+use libremp_core::users::{computer_name, connected_to, in_use, join, name_at, parse_users, who, Presence, User};
 
 const LOCAL: Ipv4Addr = Ipv4Addr::LOCALHOST;
 // tests with a server share fixed port 3620: one at a time
@@ -165,6 +165,17 @@ fn asks_without_taking_the_screen() {
     assert_eq!(p.users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["NOTEBOOK1", "PC"]);
     // refused (keyword): busy, names unknown
     assert_eq!(who(LOCAL, None).unwrap(), Presence { in_use: true, users: vec![] });
+    server.join().unwrap();
+}
+
+// search by control port: projector tells its name with no login; a closed port is no projector
+#[test]
+fn names_projector_that_is_silent_on_udp() {
+    let _one = PORT.lock().unwrap_or_else(|p| p.into_inner());
+    assert_eq!(name_at(LOCAL), None);
+    let l = TcpListener::bind((LOCAL, 3620)).expect("port 3620 free");
+    let server = thread::spawn(move || register(&l, false));
+    assert_eq!(name_at(LOCAL).as_deref(), Some("MOCKPROJ"));
     server.join().unwrap();
 }
 

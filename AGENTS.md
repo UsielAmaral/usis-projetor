@@ -56,6 +56,7 @@ Protocolo em detalhe: `docs/NOTES.md`, seções "EasyMP protocol" e "Video frame
 ## Como funciona
 
 1. A tela chama `discover_projectors` a cada 12 s: broadcast UDP, mais pergunta direta a cada endereço da /24 local e aos IPs salvos (para redes que bloqueiam broadcast), 2 s de espera.
+   Quem não responde por UDP (caso do X39) é achado pela porta TCP 3620: o app tenta abri-la em cada um desses endereços e pede o nome por registro, sem login (`users::name_at`).
    Depois pergunta a cada projetor achado ou salvo se está em uso (`projector_in_use`: só registro, sem login).
 2. Conectar chama `probe_projector` (a porta 3620 responde?) e `join_projector` (`users::stay`): entra **sem projetar**, mantém a sessão com `0x000A` a cada 5 s e manda a lista de computadores (`joined`).
    Projetar e Parar chamam `set_showing`; `session::run_joined` alterna entre só conectado e transmitindo, sem desconectar na tela.
@@ -148,6 +149,8 @@ Ao abrir, o app compara a versão instalada com a última do GitHub e, se houver
 | Aviso "Em uso" e lista de conectados: simulador; selo também no X39 real ocupado | Funciona |
 | "Conectar mesmo assim", no X39 | **Não testado** |
 | Busca por /24, no X39 | **Não achou** o projetor em 27/12; ele só aparece por já estar salvo |
+| Busca pela porta TCP 3620 (`name_at`): teste do motor | Funciona |
+| Busca pela porta TCP 3620, app instalado (0.3.3) em dois notebooks (relato do usuário) | Funciona |
 | `0x0108` só uma vez, mais o envio a cada 30 s: X39 real, 2 min 40 s | Funciona |
 | `0x0108` sem o envio de 30 s, X39 real | **Falha**: o projetor fecha a sessão em cerca de 60 s |
 | Conectado sem projetar, só com `0x000A` a cada 5 s: X39 real livre, 130 s (sem ele, cai em 61 s) | Funciona |
